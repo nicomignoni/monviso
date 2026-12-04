@@ -7,6 +7,10 @@ Install `monviso` directly from its GitHub repository using `pip`:
 pip install git+https://github.com/nicomignoni/monviso.git@master
 ```
 
+To run the example notebooks from a checkout, install their dependencies with
+`python -m pip install -e '.[examples]'` at the repository root and select that
+Python environment as the notebook kernel.
+
 ## Getting started
 If you're already familiar with [variational inequalities](https://en.wikipedia.org/wiki/Variational_inequality) (VI), hop to the [Quickstart](examples/quickstart-nb.ipynb) for an overview on how to use `monviso`. Otherwise, the following provides an (extremely) essential introduction to VIs and to the nomenclature that will be used in the rest of the documentation. 
 
@@ -14,7 +18,7 @@ Given a [vector mapping](https://en.wikipedia.org/wiki/Vector-valued_function) $
 
 \begin{equation}
     \label{eq:vi_base}
-    \text{find } \mathbf{x}^* \in \mathbb{R}^n \text{ such that } (\mathbf{x} - \mathbf{x}^*)^\top \mathbf{F}(\mathbf{x}^*) - g(\mathbf{x}) - g(\mathbf{x}^*) \geq 0, \quad \forall \mathbf{x} \in \mathbb{R}^n.
+    \text{find } \mathbf{x}^* \in \mathbb{R}^n \text{ such that } (\mathbf{x} - \mathbf{x}^*)^\top \mathbf{F}(\mathbf{x}^*) + g(\mathbf{x}) - g(\mathbf{x}^*) \geq 0, \quad \forall \mathbf{x} \in \mathbb{R}^n.
 \end{equation}
 
 It turns out that a lot of problems in optimal control, optimization, machine learning, game theory, finance, and much more, boil down to solving some instance of $\eqref{eq:vi_base}$. Such a problem is usually solved through iterative methods: one constructs an algorithm that produces a $\mathbf{x}_k$ at each iteration $k$ such that $\mathbf{x}_k \to \mathbf{x}^*$ when $k \to \infty$. 

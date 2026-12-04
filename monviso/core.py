@@ -18,7 +18,7 @@ class VI:
     S : list of cp.Constraints, optional
         The constraints set, i.e., $\mathcal{S} \subseteq \mathbb{R}^n$; a list of [`cvxpy.Constraint`](https://www.cvxpy.org/api_reference/cvxpy.constraints.html#id8)
     analytical_prox : Callable, optional
-        The analytical user-defined function for the proximal operator.
+        User-defined proximal operator accepting x and step_size as arguments.
     """
 
     def __init__(
@@ -27,7 +27,7 @@ class VI:
             g: Callable | None = None, 
             y: cp.Variable | None = None, 
             S: list[cp.Constraint] | None = None,
-            analytical_prox: Callable | None = None
+            analytical_prox: Callable | None = None,
         ) -> None:
 
         self.F = F
@@ -38,31 +38,35 @@ class VI:
             g = (lambda _: 0) if g is None else g
             S = [] if S is None else S
             param_x = cp.Parameter(y.shape)
-            prob = cp.Problem(cp.Minimize(g(y) + 0.5 * cp.norm(y - param_x)), S)
+            param_step = cp.Parameter(nonneg=True, value=1)
+            prob = cp.Problem(cp.Minimize(param_step * g(y) + 0.5 * cp.sum_squares(y - param_x)), S)
             
-            def prox(x, **cvxpy_solve_kwargs):
+            def prox(x, step_size, **cvxpy_solve_kwargs):
                 param_x.value = x
+                param_step.value = step_size
                 prob.solve(**cvxpy_solve_kwargs)
+                if prob.status not in (cp.OPTIMAL, cp.OPTIMAL_INACCURATE):
+                    raise ValueError(f"Proximal problem status: {prob.status}")
                 return y.value
 
             self.prox = prox
-        elif y is None and S is None and analytical_prox is None:
-            self.prox = lambda x: x
+        elif g is None and S is None:
+            self.prox = lambda x, step_size, **kwargs: x
         else:
-            raise Exception()
+            raise ValueError("A CVXPY variable y is required when g or S is supplied")
 
     def residual(self, x: np.ndarray, *args, **kwargs) -> float:
-        return np.linalg.norm(x - self.prox(x - self.F(x, *args), **kwargs))
+        return np.linalg.norm(x - self.prox(x - self.F(x, *args), step_size=1, **kwargs))
 
     # Proximal Gradient
     def pg(self, xk: np.ndarray, step_size: float, *args, **kwargs):
-        xk1 = self.prox(xk - step_size * self.F(xk, *args), **kwargs)
+        xk1 = self.prox(xk - step_size * self.F(xk, *args), step_size=step_size, **kwargs)
         return xk1
 
     # Extragradient
     def eg(self, xk: np.ndarray, step_size: float, *args, **kwargs):
-        yk = self.prox(xk - step_size * self.F(xk, *args), **kwargs)
-        xk1 = self.prox(xk - step_size * self.F(yk, *args), **kwargs)
+        yk = self.prox(xk - step_size * self.F(xk, *args), step_size=step_size, **kwargs)
+        xk1 = self.prox(xk - step_size * self.F(yk, *args), step_size=step_size, **kwargs)
         return xk1
 
     # Popov's Method
@@ -74,15 +78,15 @@ class VI:
         *args,
         **kwargs
     ):
-        yk1 = self.prox(xk - step_size * self.F(yk, *args), **kwargs)
-        xk1 = self.prox(xk - step_size * self.F(yk1, *args), **kwargs)
+        yk1 = self.prox(xk - step_size * self.F(yk, *args), step_size=step_size, **kwargs)
+        xk1 = self.prox(xk - step_size * self.F(yk1, *args), step_size=step_size, **kwargs)
         return xk1, yk1
 
     # Forward-Backward-Forward
     def fbf(self, xk: np.ndarray, step_size: float, *args, **kwargs):
         Fxk = self.F(xk, *args)
 
-        yk = self.prox(xk - step_size * Fxk, **kwargs)
+        yk = self.prox(xk - step_size * Fxk, step_size=step_size, **kwargs)
         xk1 = yk - step_size * (self.F(yk, *args) - Fxk)
         return xk1
 
@@ -95,7 +99,7 @@ class VI:
         *args,
         **kwargs,
     ):
-        xk1 = self.prox(xk - step_size * (2 * self.F(xk, *args) + self.F(x1k, *args)), **kwargs)
+        xk1 = self.prox(xk - step_size * (2 * self.F(xk, *args) - self.F(x1k, *args)), step_size=step_size, **kwargs)
         return xk1
 
     # Projected Reflected Gradient
@@ -107,7 +111,7 @@ class VI:
         *args,
         **kwargs,
     ):
-        xk1 = self.prox(xk - step_size * self.F(2*xk - x1k, *args), **kwargs)
+        xk1 = self.prox(xk - step_size * self.F(2*xk - x1k, *args), step_size=step_size, **kwargs)
         return xk1
 
     # Extra Anchored Gradient
@@ -120,8 +124,8 @@ class VI:
         *args,
         **kwargs
     ):
-        yk = self.prox(xk - step_size * self.F(xk, *args) + (x0 - xk) / (k + 1), **kwargs)
-        xk1 = self.prox(xk - step_size * self.F(yk, *args) + (x0 - xk) / (k + 1), **kwargs)
+        yk = self.prox(xk - step_size * self.F(xk, *args) + (x0 - xk) / (k + 1), step_size=step_size, **kwargs)
+        xk1 = self.prox(xk - step_size * self.F(yk, *args) + (x0 - xk) / (k + 1), step_size=step_size, **kwargs)
         return xk1
 
     # Accelerated Reflected Gradient
@@ -135,8 +139,10 @@ class VI:
         *args,
         **kwargs
     ):
+        if k < 1:
+            raise ValueError("arg requires an iteration index k >= 1")
         yk = 2 * xk - x1k + (x0 - xk) / (k + 1) - (xk - x1k) / k
-        xk1 = self.prox(xk - step_size * self.F(yk, *args) + (x0 - xk) / (k + 1), **kwargs)
+        xk1 = self.prox(xk - step_size * self.F(yk, *args) + (x0 - xk) / (k + 1), step_size=step_size, **kwargs)
         return xk1
 
     # (Explicit) Fast Optimistic Gradient Descent Ascent
@@ -167,9 +173,10 @@ class VI:
         *args,
         **kwargs
     ):
-        yk = xk + k * (xk - x1k) / (k + alpha) - step_size * alpha * (self.F(y1k, *args) + zk)
+        yk = xk + k * (xk - x1k) / (k + alpha) - step_size * alpha * (self.F(y1k, *args) + zk) / (k + alpha)
         xk1 = self.prox(
             yk - step_size * (1 + k / (k + alpha)) * (self.F(yk, *args) - self.F(y1k, *args) - zk),
+            step_size=step_size * (1 + k / (k + alpha)),
             **kwargs,
         )
         zk1 = (k + alpha) * (yk - xk1) / (step_size * (2*k + alpha)) - (self.F(yk, *args) - self.F(y1k, *args) - zk)
@@ -187,7 +194,7 @@ class VI:
         **kwargs,
     ):
         yk1 = ((phi - 1) * xk + yk) / phi
-        xk1 = self.prox(yk1 - step_size * self.F(xk, *args), **kwargs)
+        xk1 = self.prox(yk1 - step_size * self.F(xk, *args), step_size=step_size, **kwargs)
         return xk1, yk1
 
     # Adaptive Golden Ratio Algorithm
@@ -206,13 +213,14 @@ class VI:
         rho = 1 / phi + 1 / phi**2
 
         # step-size update
+        delta_f = np.linalg.norm(self.F(xk, *args) - self.F(x1k, *args))
+        bound = np.inf if delta_f == 0 else (
+            phi * tk * np.linalg.norm(xk - x1k)**2 / (4 * s1k * delta_f**2)
+        )
         sk = np.min(
             (
                 rho * s1k,
-                np.divide(
-                    phi * tk * np.linalg.norm(xk - x1k, 2),
-                    4 * s1k * np.linalg.norm(self.F(xk, *args) - self.F(x1k, *args), 2),
-                ),
+                bound,
                 step_size_large,
             )
         )
@@ -236,37 +244,37 @@ class VI:
         phi: float = GOLDEN_RATIO,
         step_size_large: float = 1e6,
         *args,
+        flag: bool = False,
+        min_residual: float | None = None,
         **kwargs,
     ):
         rho = 1 / phi + 1 / phi**2
-        flag = False
-
         # step-size update
+        delta_f = np.linalg.norm(self.F(xk, *args) - self.F(x1k, *args))
+        bound = np.inf if delta_f == 0 else (
+            phi * tk * np.linalg.norm(xk - x1k)**2 / (4 * s1k * delta_f**2)
+        )
         sk = np.min(
             (
                 rho * s1k,
-                np.divide(
-                    phi * tk * np.linalg.norm(xk - x1k, 2),
-                    4 * s1k * np.linalg.norm(self.F(xk, *args) - self.F(x1k, *args), 2),
-                ),
+                bound,
                 step_size_large,
             )
         )
 
-        Jk, J1k = self.residual(xk), self.residual(x1k)
-        condition = np.logical_or(
-            np.logical_and(Jk - J1k > 0, flag),
-            np.min((Jk, J1k)) < Jk + 1 / ck,
-        )
+        Jk, J1k = self.residual(xk, *args, **kwargs), self.residual(x1k, *args, **kwargs)
+        if min_residual is None:
+            min_residual = J1k
+        condition = (Jk > J1k and flag) or min_residual < Jk + 1 / ck
 
         yk1 = np.where(condition, ((phi - 1) * xk + yk) / phi, xk)
-        flag = not condition
-        ck1 = ck + 1 if condition else ck
+        flag1 = not condition
+        ck1 = ck if condition else ck + 1
 
-        xk1 = self.prox(yk1 - sk * self.F(xk, *args), **kwargs)
+        xk1 = self.prox(yk1 - sk * self.F(xk, *args), step_size=sk, **kwargs)
         tk1 = phi * sk / s1k
 
-        return xk1, yk1, sk, tk1, ck1
+        return xk1, yk1, sk, tk1, ck1, flag1, min(min_residual, Jk)
 
     # # Hybrid Golden Ratio Algorithm II
     # def hgraal_2(
@@ -347,7 +355,7 @@ class VI:
     #
     #         y = ((phi - 1) * x_current + y_current) / phi
     #         x = self.prox(
-    #             y_current - step_size * self.F(x_current), **kwargs
+    #             y_current - step_size * self.F(x_current), step_size=step_size, **kwargs
     #         )
     #         theta = alpha * step_size / step_size_current
     #

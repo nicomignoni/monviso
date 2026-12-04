@@ -9,7 +9,7 @@
 {% set phi = "**`phi`** (`float`, optional) – The golden ratio step size, corresponding to $\phi$." %}
 
 {% set tk = "**`tk`** (`float`, optional) The current auxiliary coefficient, corresponding to $\\theta_k$." %}
-{% set tk1 = "**`xk1`** (`ndarray`) – The next auxiliary coefficient, corresponding to $\\theta_{k+1}$." %}
+{% set tk1 = "**`tk1`** (`float`) – The next auxiliary coefficient, corresponding to $\\theta_{k+1}$." %}
 
 {% set x0 = "**`x0`** (`ndarray`) – The initial point, corresponding to $\mathbf{x}_0$." %} 
 {% set x1k = "**`x1k`** (`ndarray`) – The previous point, corresponding to $\mathbf{x}_{k-1}$." %}
@@ -32,19 +32,25 @@
 {% set k = "**`k`** (`int`) – The $k$-th iteration step" %}
 
 ## The `VI` Class
-The `VI` class defines the variational inequality. It is characterized by the vector mapping `F`and the `prox` operator. Both take and return a `np.ndarray`. `F` is a callable defined and passed directly by the user, while the `prox` operator can be defined in different ways:
+The `VI` class defines the variational inequality. It is characterized by the vector mapping `F` and the `prox` operator. Both take and return a `np.ndarray`. `F` is a callable defined and passed directly by the user, while the `prox` operator can be defined in different ways:
 
-- by passing the `analytical_prox` callable, which takes and returns a `np.ndarray`
+- by passing an `analytical_prox` callable with signature `analytical_prox(x, step_size, **kwargs)`. It must compute the proximal operator of `step_size * g`. A projection must accept `step_size` too, but may ignore it.
 - by defining a `y`, which is a `cp.Variable` and, optionally:
 
-    - a callable `g`, taking a `cp.Variable` as argument and retuning a scalar. If not define, it will default to `g = 0`. 
-    - a constraint set `S`, with each element being a `cp.Constraint`. If not define 
+    - a callable `g`, taking a `cp.Variable` as argument and returning a scalar expression. It defaults to zero.
+    - a constraint set `S`, with each element being a `cp.Constraint`. It defaults to an empty list.
 
 ::: monviso.VI
     options:
         members: false
 
-## Iterative methods 
+The proximal operator used below is
+
+$$\operatorname{prox}_{\chi g,\mathcal S}(v) = \arg\min_{y\in\mathcal S}\left\{\chi g(y) + \frac12\|y-v\|^2\right\}.$$
+
+A direct call to `vi.prox(x, step_size)` requires the proximal step size; the solver methods supply their own. When using the CVXPY-backed proximal operator, `y` is required if `g` or `S` is supplied. The residual uses $\chi=1$.
+
+## Iterative methods
 
 The convention used for naming indexed terms is the following:
 
@@ -59,7 +65,7 @@ The vector corresponding to the decision variable of the VI is always denoted wi
 ### Proximal gradient
 Given a constant step-size $\chi > 0$ and an initial vector $\mathbf{x}_0 \in \mathbb{R}^n$, the basic $k$-th iterate of the proximal gradient (PG) algorithm is [^1]:
 
-$$ \mathbf{x}_{k+1} = \text{prox}_{g,\mathcal{S}}(\mathbf{x}_k - \chi \mathbf{F}(\mathbf{x}_k)) $$
+$$ \mathbf{x}_{k+1} = \text{prox}_{\chi g,\mathcal{S}}(\mathbf{x}_k - \chi \mathbf{F}(\mathbf{x}_k)) $$
 
 where $g : \mathbb{R}^n \to \mathbb{R}$ is a scalar convex (possibly non-smooth) function, while $\mathbf{F} : \mathbb{R}^n \to \mathbb{R}^n$ is the VI mapping. Convergence of PG is guaranteed for Lipschitz strongly monotone operators, with monotone constant $\mu > 0$ and Lipschitz constants $L < +\infty$, when $\chi \in (0, 2\mu/L^2)$.
 
@@ -83,10 +89,10 @@ Given a constant step-size $\chi > 0$ and an initial vector $\mathbf{x}_0 \in \m
 
 $$ 
 \begin{align*}
-    \mathbf{y}_k &= \text{prox}_{g,\mathcal{S}}(\mathbf{x}_k - 
+    \mathbf{y}_k &= \text{prox}_{\chi g,\mathcal{S}}(\mathbf{x}_k -
         \chi \mathbf{F}(\mathbf{x}_k)) \\
-    \mathbf{x}_{k+1} &= \text{prox}_{g,\mathcal{S}}(\mathbf{y}_k - 
-        \chi \mathbf{F}(\mathbf{x}_k))
+    \mathbf{x}_{k+1} &= \text{prox}_{\chi g,\mathcal{S}}(\mathbf{x}_k -
+        \chi \mathbf{F}(\mathbf{y}_k))
 \end{align*}
 $$
 
@@ -113,8 +119,8 @@ Given a constant step-size $\chi > 0$ and an initial vectors $\mathbf{x}_0,\math
 
 $$ 
 \begin{align*}
-    \mathbf{y}_{k+1} &= \text{prox}_{g,\mathcal{S}}(\mathbf{x}_k - \chi \mathbf{F}(\mathbf{y}_k)) \\
-    \mathbf{x}_{k+1} &= \text{prox}_{g,\mathcal{S}}(\mathbf{y}_{k+1} - \chi \mathbf{F}(\mathbf{x}_k))
+    \mathbf{y}_{k+1} &= \text{prox}_{\chi g,\mathcal{S}}(\mathbf{x}_k - \chi \mathbf{F}(\mathbf{y}_k)) \\
+    \mathbf{x}_{k+1} &= \text{prox}_{\chi g,\mathcal{S}}(\mathbf{x}_k - \chi \mathbf{F}(\mathbf{y}_{k+1}))
 \end{align*}
 $$
 
@@ -142,7 +148,7 @@ Given a constant step-size $\chi > 0$ and an initial vector $\mathbf{x}_0 \in \m
 
 $$ 
 \begin{align*}
-    \mathbf{y}_k &= \text{prox}_{g,\mathcal{S}}(\mathbf{x}_k - \chi \mathbf{F}(\mathbf{x}_k)) \\
+    \mathbf{y}_k &= \text{prox}_{\chi g,\mathcal{S}}(\mathbf{x}_k - \chi \mathbf{F}(\mathbf{x}_k)) \\
     \mathbf{x}_{k+1} &= \mathbf{y}_k - \chi \mathbf{F}(\mathbf{y}_k) + \chi \mathbf{F}(\mathbf{x}_k)
 \end{align*}
 $$
@@ -167,7 +173,7 @@ where $g : \mathbb{R}^n \to \mathbb{R}$ is a scalar convex (possibly non-smooth)
 ### Forward-reflected-backward
 Given a constant step-size $\chi > 0$ and initial vectors $\mathbf{x}_1,\mathbf{x}_0 \in \mathbb{R}^n$, the basic $k$-th iterate of the Forward-Reflected-Backward (FRB) is the following[^5]:
 
-$$ \mathbf{x}_{k+1} = \text{prox}_{g,\mathcal{S}}(\mathbf{x}_k - \chi (2\mathbf{F}(\mathbf{x}_k) + \mathbf{F}(\mathbf{x}_{k-1}))) $$
+$$ \mathbf{x}_{k+1} = \text{prox}_{\chi g,\mathcal{S}}(\mathbf{x}_k - \chi (2\mathbf{F}(\mathbf{x}_k) - \mathbf{F}(\mathbf{x}_{k-1}))) $$
 
 where $g : \mathbb{R}^n \to \mathbb{R}$ is a scalar convex (possibly non-smooth) function, while $\mathbf{F} : \mathbb{R}^n \to \mathbb{R}^n$ is the VI mapping. The convergence of the FRB algorithm is guaranteed for Lipschitz monotone operators, with Lipschitz constant $L < +\infty$, when $\chi \in \left(0,\frac{1}{2L}\right)$.
 
@@ -190,7 +196,7 @@ where $g : \mathbb{R}^n \to \mathbb{R}$ is a scalar convex (possibly non-smooth)
 ### Projected reflected gradient
 Given a constant step-size $\chi > 0$ and initial vectors $\mathbf{x}_1,\mathbf{x}_0 \in \mathbb{R}^n$, the basic $k$-th iterate of the projected reflected gradient (PRG) is the following [^6]:
 
-$$ \mathbf{x}_{k+1} = \text{prox}_{g,\mathcal{S}}(\mathbf{x}_k - \chi \mathbf{F}(2\mathbf{x}_k - \mathbf{x}_{k-1})) $$
+$$ \mathbf{x}_{k+1} = \text{prox}_{\chi g,\mathcal{S}}(\mathbf{x}_k - \chi \mathbf{F}(2\mathbf{x}_k - \mathbf{x}_{k-1})) $$
 
 where $g : \mathbb{R}^n \to \mathbb{R}$ is a scalar convex (possibly non-smooth) function, while $\mathbf{F} : \mathbb{R}^n \to \mathbb{R}^n$ is the VI mapping. The convergence of PRG algorithm is guaranteed for Lipschitz monotone operators, with Lipschitz constants $L < +\infty$, when $\chi \in (0,(\sqrt{2} - 1)/L)$. Differently from the EGD iteration, the PRGD has the advantage of requiring a single proximal operator evaluation.
 
@@ -214,10 +220,10 @@ Given a constant step-size $\chi > 0$ and an initial vector $\mathbf{x}_0 \in \m
 
 $$
 \begin{align*}
-    \mathbf{y}_k &= \text{prox}_{g,\mathcal{S}}\left(\mathbf{x}_k - 
+    \mathbf{y}_k &= \text{prox}_{\chi g,\mathcal{S}}\left(\mathbf{x}_k -
         \chi \mathbf{F}(\mathbf{x}_k) + \frac{1}{k+1}(\mathbf{x}_0 - 
         \mathbf{x}_k)\right) \\
-    \mathbf{x}_{k+1} &= \text{prox}_{g,\mathcal{S}}\left(\mathbf{x}_k - 
+    \mathbf{x}_{k+1} &= \text{prox}_{\chi g,\mathcal{S}}\left(\mathbf{x}_k -
         \chi \mathbf{F}(\mathbf{y}_k) + \frac{1}{k+1}(\mathbf{x}_0 - 
         \mathbf{x}_k)\right)
 \end{align*}
@@ -250,7 +256,7 @@ $$
     \mathbf{y}_k &= 2\mathbf{x}_k - \mathbf{x}_{k-1} + \frac{1}{k+1}
     (\mathbf{x}_0 - \mathbf{x}_k) - \frac{1}{k}(\mathbf{x}_k - 
     \mathbf{x}_{k-1}) \\
-    \mathbf{x}_{k+1} &= \text{prox}_{g,\mathcal{S}}\left(\mathbf{x}_k - 
+    \mathbf{x}_{k+1} &= \text{prox}_{\chi g,\mathcal{S}}\left(\mathbf{x}_k -
         \chi \mathbf{F}(\mathbf{y}_k) + \frac{1}{k+1}(\mathbf{x}_0 - 
         \mathbf{x}_k)\right)
 \end{align*}
@@ -267,7 +273,7 @@ where $g : \mathbb{R}^n \to \mathbb{R}$ is a scalar convex (possibly non-smooth)
 - {{ xk }} 
 - {{ x1k }}
 - {{ x0 }}
-- {{ k }}
+- {{ k }} (starting at 1)
 - {{ step_size }}
 - {{ cvxpy_params }}
 
@@ -289,7 +295,7 @@ $$
 \end{align*}
 $$
 
-where $g : \mathbb{R}^n \to \mathbb{R}$ is a scalar convex (possibly non-smooth) function, while $\mathbf{F} : \mathbb{R}^n \to \mathbb{R}^n$ is the VI mapping. The convergence of the ARG algorithm is guaranteed for Lipschitz monotone operators, with Lipschitz constant $L < +\infty$, when $\chi \in \left(0,\frac{1}{4L}\right)$ and $\alpha > 2$.
+This method does not use a proximal operator and applies to the unconstrained problem with $g=0$. Its convergence is guaranteed for Lipschitz monotone operators with constant $L$ when $\chi \in (0,1/(4L))$ and $\alpha > 2$.
 
 [^9]: Boţ, R. I., Csetnek, E. R., & Nguyen, D. K. (2023). Fast Optimistic Gradient Descent Ascent (OGDA) method in continuous and discrete time. Foundations of Computational Mathematics, 1-60.
 
@@ -303,7 +309,6 @@ where $g : \mathbb{R}^n \to \mathbb{R}$ is a scalar convex (possibly non-smooth)
 - {{ k }}
 - {{ step_size }}
 - {{ alpha }}
-- {{ cvxpy_params }}
 
 **Returns**:
 
@@ -316,12 +321,12 @@ Given a constant step-size $\chi > 0$ and initial vectors $\mathbf{x}_1 \in \mat
 $$ 
 \begin{align*}
     \mathbf{y}_k &= \mathbf{x}_k + \frac{k}{k+\alpha}(\mathbf{x}_k - \mathbf{x}_{k-1}) - \chi \frac{\alpha}{k+\alpha}(\mathbf{F}(\mathbf{y}_{k-1}) + \mathbf{z}_k) \\
-    \mathbf{x}_{k+1} &= \text{prox}_{g,\mathcal{S}}\left(\mathbf{y}_k - \chi\left(1 + \frac{k}{k+\alpha}\right)(\mathbf{F}(\mathbf{y}_k) - \mathbf{F}(\mathbf{y}_{k-1}) - \zeta_k)\right) \\
-    \mathbf{z}_{k+1} &= \frac{k+\alpha}{\chi (2k+\alpha)}( \mathbf{y}_k - \mathbf{x}_{k+1}) - (\mathbf{F}(\mathbf{y}_k) - \mathbf{F}(\mathbf{y}_{k-1}) - \zeta_k)
+    \mathbf{x}_{k+1} &= \text{prox}_{\tau_k g,\mathcal{S}}\left(\mathbf{y}_k - \chi\left(1 + \frac{k}{k+\alpha}\right)(\mathbf{F}(\mathbf{y}_k) - \mathbf{F}(\mathbf{y}_{k-1}) - \mathbf{z}_k)\right) \\
+    \mathbf{z}_{k+1} &= \frac{k+\alpha}{\chi (2k+\alpha)}( \mathbf{y}_k - \mathbf{x}_{k+1}) - (\mathbf{F}(\mathbf{y}_k) - \mathbf{F}(\mathbf{y}_{k-1}) - \mathbf{z}_k)
 \end{align*}
 $$
 
-where $g : \mathbb{R}^n \to \mathbb{R}$ is a scalar convex (possibly non-smooth) function, while $\mathbf{F} : \mathbb{R}^n \to \mathbb{R}^n$ is the VI mapping. The convergence of the CFOGDA algorithm is guaranteed for Lipschitz monotone operators, with Lipschitz constant $L < +\infty$, when $\chi \in \left(0,\frac{1}{4L}\right)$ and $\alpha > 2$.
+where $\tau_k = \chi(1+k/(k+\alpha))$. For general $g$, $\mathbf{z}_k$ is a subgradient of $g+\delta_{\mathcal S}$ at $\mathbf{x}_k$. The cited convergence guarantee for the constrained VI with $g=0$ holds for Lipschitz monotone operators, with Lipschitz constant $L < +\infty$, when $\chi \in \left(0,\frac{1}{4L}\right)$ and $\alpha > 2$.
 
 [^10]: Sedlmayer, M., Nguyen, D. K., & Bot, R. I. (2023, July). A fast optimistic method for monotone variational inequalities. In International Conference on Machine Learning (pp. 30406-30438). PMLR.
 
@@ -349,8 +354,8 @@ Given a constant step-size $\chi > 0$ and initial vectors $\mathbf{x}_0,\mathbf{
 
 $$ 
 \begin{align*}
-    \mathbf{y}_{k+1} &= \frac{(\phi - 1)\mathbf{x}_k + \phi\mathbf{y}_k}{\phi} \\
-    \mathbf{x}_{k+1} &= \text{prox}_{g,\mathcal{S}}(\mathbf{y}_{k+1} - \chi \mathbf{F}(\mathbf{x}_k))
+    \mathbf{y}_{k+1} &= \frac{(\phi - 1)\mathbf{x}_k + \mathbf{y}_k}{\phi} \\
+    \mathbf{x}_{k+1} &= \text{prox}_{\chi g,\mathcal{S}}(\mathbf{y}_{k+1} - \chi \mathbf{F}(\mathbf{x}_k))
 \end{align*}
 $$
 
@@ -375,7 +380,7 @@ The convergence of GRAAL algorithm is guaranteed for Lipschitz monotone operator
 
 ### Adaptive golden ratio algorithm
 The Adaptive Golden Ratio Algorithm (aGRAAL) algorithm is a variation of the Golden Ratio Algorithm ([monviso.VI.graal][]), with adaptive step size. 
-Following [^12], let $\theta_0 = 1$, $\rho = 1/\phi + 1/\phi^2$, where $\phi \in (0,\varphi]$ and $\varphi = \frac{1+\sqrt{5}}{2}$ is the golden ratio. 
+Following [^12], let $\theta_0 = 1$, $\rho = 1/\phi + 1/\phi^2$, where $\phi \in (1,\varphi]$ and $\varphi = \frac{1+\sqrt{5}}{2}$ is the golden ratio.
 Moreover, let $\bar{\chi} \gg 0$ be a constant (arbitrarily large) step-size. 
 Given the initial terms $\mathbf{x}_0,\mathbf{x}_1 \in \mathbb{R}^n$, $\mathbf{y}_0 = \mathbf{x}_1$, and $\chi_0 > 0$, the $k$-th iterate for aGRAAL is the following:
  
@@ -390,7 +395,7 @@ $$
 \end{align*}
 $$
 
-The convergence guarantees discussed for GRAAL also hold for aGRAAL. 
+If the operator difference is zero, the ratio in the step-size rule is treated as infinity. The convergence guarantees discussed for GRAAL also hold for aGRAAL.
 
 [^12]: Malitsky, Y. (2020). Golden ratio algorithms for variational inequalities. Mathematical Programming, 184(1), 383-410.
 
@@ -416,7 +421,7 @@ The convergence guarantees discussed for GRAAL also hold for aGRAAL.
 
 ### Hybrid golden ratio algorithm I 
 The HGRAAL-1 algorithm[^13] is a variation of the Adaptive Golden Ratio Algorithm ([monviso.VI.agraal][]). 
-Let $\theta_0 = 1$, $\rho = 1/\phi + 1/\phi^2$, where $\phi \in (0,\varphi]$ and $\varphi = \frac{1+\sqrt{5}}{2}$ is the golden ratio. 
+Let $\theta_0 = 1$, $\rho = 1/\phi + 1/\phi^2$, where $\phi \in (1,\varphi]$ and $\varphi = \frac{1+\sqrt{5}}{2}$ is the golden ratio.
 The residual at point $\mathbf{x}_k$ is given by $J : \mathbb{R}^n \to \mathbb{R}$, defined as follows:
 
 $$ J(\mathbf{x}_k) = \|\mathbf{x}_k - \text{prox}_{g,\mathcal{S}} (\mathbf{x}_k - \mathbf{F}(\mathbf{x}_k))\| $$
@@ -432,25 +437,26 @@ $$
         -\mathbf{F}(\mathbf{x}_{k-1})\|^2}, \bar{\chi}\right\} \\
     c_k &= \left(\langle J(\mathbf{x}_k) - J(\mathbf{x}_{k-1}) > 0 \rangle 
         \text{ and } \langle f_k \rangle \right) 
-        \text{ or } \left\langle \min\{J(\mathbf{x}_{k-1}), J(\mathbf{x}_k)\} < 
+        \text{ or } \left\langle \min_{0\leq i<k} J(\mathbf{x}_i) <
         J(\mathbf{x}_k) + \frac{1}{\bar{k}} \right\rangle \\
-    f_k &= \text{not $\langle c_k \rangle$} \\
-    \bar{k} &= \begin{cases} \bar{k}+1 & \text{if $c_k$ is true} \\ 
-        \bar{k} & \text{otherwise} \end{cases} \\
+    f_{k+1} &= \text{not $\langle c_k \rangle$} \\
+    \bar{k} &= \begin{cases} \bar{k} & \text{if $c_k$ is true} \\
+        \bar{k}+1 & \text{otherwise} \end{cases} \\
     \mathbf{y}_{k+1} &= 
         \begin{cases}
-            \dfrac{(\phi - 1)\mathbf{x}_k + \phi\mathbf{y}_k}{\phi} & 
+            \dfrac{(\phi - 1)\mathbf{x}_k + \mathbf{y}_k}{\phi} &
             \text{if $c_k$ is true} \\
             \mathbf{x}_k & \text{otherwise}
         \end{cases} \\
-    \mathbf{x}_{k+1} &= \text{prox}_{g,\mathcal{S}}(\mathbf{y}_{k+1} - \chi_k 
+    \mathbf{x}_{k+1} &= \text{prox}_{\chi_k g,\mathcal{S}}(\mathbf{y}_{k+1} - \chi_k
         \mathbf{F}(\mathbf{x}_k)) \\
     \theta_{k+1} &= \phi\frac{\chi_k}{\chi_{k-1}} 
 \end{align*}
 $$
 
-[^13]: Rahimi Baghbadorani, R., Mohajerin Esfahani, P., & Grammatico, S. (2024). A hybrid algorithm for monotone variational inequalities. 
-(Manuscript submitted for publication).
+Carry `flag` (initially `False`) and `min_residual` (initially `None`, which uses $J(x_0)$) between calls. The returned values are `(xk1, yk1, sk, tk1, ck1, flag1, min_residual1)`. The zero-denominator convention is the same as for aGRAAL.
+
+[^13]: Rahimi Baghbadorani, R., Mohajerin Esfahani, P., & Grammatico, S. [A hybrid algorithm for monotone variational inequalities](https://arxiv.org/abs/2604.03658).
 
 ::: monviso.VI.hgraal_1
 
@@ -462,8 +468,11 @@ $$
 - {{ s1k }}
 - {{ tk }}
 - {{ ck }}
-- {{ step_size_large }}
 - {{ phi }}
+- {{ step_size_large }}
+- `flag` – Previous switch flag, initially `False`.
+- `min_residual` – Minimum residual before $x_k$, initially `None`.
+- {{ cvxpy_params }}
 
 **Returns**:
 
@@ -472,3 +481,5 @@ $$
 - {{ sk }}
 - {{ tk1 }}
 - {{ ck1 }}
+- `flag1` – The next switch flag.
+- `min_residual1` – The minimum residual through $x_k$.

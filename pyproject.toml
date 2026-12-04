@@ -18,6 +18,7 @@ keywords = [
   "equilibrium problem"
 ]
 dynamic = ["version"]
+requires-python = ">=3.10"
 readme = "README.md"
 dependencies = [
   "numpy",
@@ -27,6 +28,19 @@ classifiers = [
   "Programming Language :: Python :: 3",
   "License :: OSI Approved :: Apache Software License",    
   "Operating System :: OS Independent",
+]
+
+[project.optional-dependencies]
+examples = [
+  "matplotlib", 
+  "scipy", 
+  "ipykernel"
+]
+docs = [
+  "mkdocs-material",
+  "mkdocs-macros-plugin",
+  "mkdocs-jupyter",
+  "mkdocstrings[python]",
 ]
 
 [tool.setuptools.packages.find]
